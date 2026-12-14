@@ -40,7 +40,7 @@ actions:
             target:
               device_id: YOUR_FULLY_KIOSK_DEVICE_ID  # Change to your device ID
             data:
-              url: "http://YOUR_HA_IP:8123/local/now_showing.html"  # Change to your HA URL
+              url: "http://YOUR_HA_IP:8123/local/now_showing.html#ha_url=http://YOUR_HA_IP:8123&token=YOUR_LONG_LIVED_ACCESS_TOKEN"  # Change to your HA URL
 
       # When Kodi becomes idle → return to dashboard
       - conditions:
