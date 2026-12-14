@@ -516,9 +516,41 @@
 
   <script>
     // ===== CONFIGURATION =====
-    const params = new URLSearchParams(window.location.search);
-    const HA_URL = params.get('ha_url') || window.location.origin;
-    const HA_TOKEN = params.get('token') || 'YOUR_LONG_LIVED_ACCESS_TOKEN';
+    // ===== HELPERS =====
+    // Settings can come from the query string (?token=...) or, preferably, the
+    // URL fragment (#token=...), which the browser never sends to the server or
+    // writes to access logs. Fragment values win when both are present.
+    function readSettings(search, hash) {
+      const query = new URLSearchParams(search || '');
+      const fragment = new URLSearchParams(String(hash || '').replace(/^#/, ''));
+      const get = (key) => fragment.get(key) || query.get(key) || '';
+      return { haUrl: get('ha_url'), token: get('token') };
+    }
+
+    // Quote and escape a value for CSS url(). Artwork URLs from Home Assistant
+    // or Kodi can contain brackets, quotes or spaces, which break an
+    // unquoted url() and leave the poster blank.
+    function cssUrl(value) {
+      return `url("${String(value).replace(/[\\"\n\r]/g, (ch) => '\\' + ch.charCodeAt(0).toString(16) + ' ')}")`;
+    }
+
+    // Replace the info tags using text nodes only. Values such as the content
+    // rating come from Kodi metadata and must never be parsed as HTML.
+    function setInfoTags(container, tags) {
+      const doc = container.ownerDocument;
+      while (container.firstChild) container.removeChild(container.firstChild);
+      for (const tag of tags) {
+        const span = doc.createElement('span');
+        span.className = 'info-tag';
+        span.textContent = String(tag);
+        container.appendChild(span);
+      }
+    }
+    // ===== END HELPERS =====
+
+    const settings = readSettings(window.location.search, window.location.hash);
+    const HA_URL = settings.haUrl || window.location.origin;
+    const HA_TOKEN = settings.token || 'YOUR_LONG_LIVED_ACCESS_TOKEN';
     const POLL_INTERVAL = 5000;
     const KODI_ENTITY = 'media_player.kodi';  // Change to your Kodi entity ID
     const LANDSCAPE_MODE = false;  // Set to true to fit the entire poster on screen (adds letterboxing). Default: false (poster fills the screen, may crop edges).
@@ -600,7 +632,7 @@
         tags.push(hrs > 0 ? `${hrs}h ${rem}m` : `${mins}m`);
       }
       if (d.state === 'paused') tags.push('Paused');
-      infoMeta.innerHTML = tags.map(t => `<span class="info-tag">${t}</span>`).join('');
+      setInfoTags(infoMeta, tags);
 
       // Player
       infoPlayer.textContent = `Playing on ${d.playerName}`;
@@ -744,11 +776,17 @@
       if (artworkUrl) {
         const img = new Image();
         img.onload = () => {
-          posterArea.style.backgroundImage = `url(${artworkUrl})`;
+          posterArea.style.backgroundImage = cssUrl(artworkUrl);
           posterArea.classList.add('loaded');
           // Also update blurred background for landscape mode
-          posterBgBlur.style.backgroundImage = `url(${artworkUrl})`;
+          posterBgBlur.style.backgroundImage = cssUrl(artworkUrl);
           posterBgBlur.classList.add('loaded');
+        };
+        img.onerror = () => {
+          // Artwork failed to load (expired proxy token, Kodi offline): still
+          // show the title overlay on a dark poster instead of a blank frame.
+          posterArea.style.backgroundImage = '';
+          posterArea.classList.add('loaded');
         };
         posterArea.classList.remove('loaded');
         posterBgBlur.classList.remove('loaded');
@@ -820,12 +858,22 @@
     }
 
     // ===== POLLING LOOP =====
+    // A slow Home Assistant can take longer than POLL_INTERVAL to answer.
+    // Skip a tick while a request is still running so responses can't pile up
+    // or arrive out of order and flick the display back to stale media.
+    let pollInFlight = false;
     async function poll() {
-      const data = await fetchKodiData();
-      if (data) {
-        showMedia(data);
-      } else {
-        showIdle();
+      if (pollInFlight) return;
+      pollInFlight = true;
+      try {
+        const data = await fetchKodiData();
+        if (data) {
+          showMedia(data);
+        } else {
+          showIdle();
+        }
+      } finally {
+        pollInFlight = false;
       }
     }
 
